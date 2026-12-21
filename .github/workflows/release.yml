@@ -43,7 +43,7 @@ jobs:
           test -x dist/pixelysia-linux-${{ matrix.goarch }}
 
       - name: Upload Binary Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pixelysia-linux-${{ matrix.goarch }}
           path: dist/pixelysia-linux-${{ matrix.goarch }}
@@ -95,7 +95,7 @@ jobs:
             diff -u <(printf 'Main.qml\nSelection.qml\nassets\nmetadata.desktop\nthemes\nui\n') -
 
       - name: Download Built Binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: pixelysia-linux-*
           merge-multiple: true
@@ -125,8 +125,9 @@ jobs:
           sha256sum -c pixelysia-checksums.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
+          generate_release_notes: true
           files: |
             dist/pixelysia-linux-amd64
             dist/pixelysia-linux-arm64
