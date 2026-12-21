@@ -1,8 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import Qt5Compat.GraphicalEffects
 import QtMultimedia
-import Qt.labs.folderlistmodel
 import SddmComponents 2.0
 
 Rectangle {
@@ -30,11 +28,6 @@ Rectangle {
     readonly property color srPanelDark:   "#080d18"
 
     // Font Loader
-    FolderListModel {
-        id: fontFolder
-        folder: Qt.resolvedUrl("font")
-        nameFilters: ["*.ttf", "*.otf"]
-    }
     
 
     // Auto-focus fix for Quickshell (Loader does not propagate focus: true)

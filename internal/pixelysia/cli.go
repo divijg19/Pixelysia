@@ -1,7 +1,6 @@
 package pixelysia
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,22 +28,17 @@ func (c *CLI) Run(args []string) int {
 	case "install":
 		installFlags := flag.NewFlagSet("install", flag.ContinueOnError)
 		installFlags.SetOutput(c.err)
-
-		split := installFlags.Bool("split", false, "install themes in split mode")
-		theme := installFlags.String("theme", "", "install a single theme by name")
-
+		withAssets := installFlags.Bool("with-assets", false, "fetch and install fonts and background media")
+		assetDir := installFlags.String("asset-dir", "", "local asset root to copy from instead of downloading")
 		if err := installFlags.Parse(args[1:]); err != nil {
-			c.printInstallUsage()
 			return 1
 		}
-
 		if installFlags.NArg() != 0 {
 			fmt.Fprintln(c.err, "error: install does not accept positional arguments")
-			c.printInstallUsage()
+			c.printUsage()
 			return 1
 		}
-
-		opts := InstallOptions{Split: *split, Theme: *theme}
+		opts := InstallOptions{WithAssets: *withAssets || *assetDir != "", AssetDir: *assetDir}
 		if err := Install(opts, c.out); err != nil {
 			fmt.Fprintf(c.err, "error: %v\n", err)
 			return 1
@@ -52,17 +46,39 @@ func (c *CLI) Run(args []string) int {
 		return 0
 
 	case "set":
-		if len(args) != 2 {
-			fmt.Fprintln(c.err, "error: set requires exactly one theme name")
+		setFlags := flag.NewFlagSet("set", flag.ContinueOnError)
+		setFlags.SetOutput(c.err)
+		random := setFlags.Bool("random", false, "clear the pinned theme")
+		if err := setFlags.Parse(args[1:]); err != nil {
+			return 1
+		}
+
+		if *random {
+			if setFlags.NArg() != 0 {
+				fmt.Fprintln(c.err, "error: set --random does not accept a theme name")
+				c.printUsage()
+				return 1
+			}
+			if err := PinTheme(""); err != nil {
+				fmt.Fprintf(c.err, "error: %v\n", err)
+				return 1
+			}
+			fmt.Fprintln(c.out, "Theme selection cleared; the dispatcher will choose randomly")
+			return 0
+		}
+
+		if setFlags.NArg() != 1 {
+			fmt.Fprintln(c.err, "error: set requires exactly one theme name or --random")
 			c.printUsage()
 			return 1
 		}
 
-		if err := SetTheme(args[1]); err != nil {
+		theme := setFlags.Arg(0)
+		if err := PinTheme(theme); err != nil {
 			fmt.Fprintf(c.err, "error: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(c.out, "Theme set to %s\n", args[1])
+		fmt.Fprintf(c.out, "Theme set to %s\n", theme)
 		return 0
 
 	case "list":
@@ -85,7 +101,7 @@ func (c *CLI) Run(args []string) int {
 			return 1
 		}
 
-		theme, err := CurrentTheme()
+		theme, err := CurrentSelection()
 		if err != nil {
 			fmt.Fprintf(c.err, "error: %v\n", err)
 			return 1
@@ -155,6 +171,9 @@ func (c *CLI) Run(args []string) int {
 		}
 		return 0
 
+	case "assets":
+		return c.runAssets(args[1:])
+
 	case "version":
 		if len(args) != 1 {
 			fmt.Fprintln(c.err, "error: version does not accept arguments")
@@ -178,27 +197,17 @@ func (c *CLI) Run(args []string) int {
 
 func (c *CLI) printUsage() {
 	_, _ = fmt.Fprintln(c.out, "Usage:")
-	_, _ = fmt.Fprintln(c.out, "  pixelysia install [--split | --theme <name>]")
-	_, _ = fmt.Fprintln(c.out, "  pixelysia set <theme>")
+	_, _ = fmt.Fprintln(c.out, "  pixelysia install [--with-assets] [--asset-dir <dir>]")
+	_, _ = fmt.Fprintln(c.out, "  pixelysia set [--random | <theme>]")
 	_, _ = fmt.Fprintln(c.out, "  pixelysia list")
 	_, _ = fmt.Fprintln(c.out, "  pixelysia current")
 	_, _ = fmt.Fprintln(c.out, "  pixelysia remove <theme>")
 	_, _ = fmt.Fprintln(c.out, "  pixelysia doctor")
 	_, _ = fmt.Fprintln(c.out, "  pixelysia validate [--source <dir>]")
+	_, _ = fmt.Fprintln(c.out, "  pixelysia assets <list|fetch|verify> [options]")
 	_, _ = fmt.Fprintln(c.out, "  pixelysia version")
-}
-
-func (c *CLI) printInstallUsage() {
-	_, _ = fmt.Fprintln(c.out, "Usage: pixelysia install [--split | --theme <name>]")
 }
 
 func (c *CLI) printValidateUsage() {
 	_, _ = fmt.Fprintln(c.out, "Usage: pixelysia validate [--source <dir>]")
-}
-
-func requireNoMutuallyExclusive(split bool, theme string) error {
-	if split && theme != "" {
-		return errors.New("--split and --theme cannot be used together")
-	}
-	return nil
 }

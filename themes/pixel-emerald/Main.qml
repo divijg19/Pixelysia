@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Window
 import Qt5Compat.GraphicalEffects
-import Qt.labs.folderlistmodel
 import SddmComponents 2.0
 
 // Emerald Layout
@@ -14,7 +13,6 @@ Rectangle {
     readonly property color emerald: "#1fce8c"
     readonly property color mint: "#60e8b6"
 
-    FolderListModel { id: fontFolder; folder: Qt.resolvedUrl("font"); nameFilters: ["*.ttf", "*.otf"] }
     
     ListView { id: userHelper; model: userModel; currentIndex: root.userIndex; opacity: 0; width: 100; height: 100; z: -100; delegate: Item { property string uName: model.realName || model.name || ""; property string uLogin: model.name || "" } }
 

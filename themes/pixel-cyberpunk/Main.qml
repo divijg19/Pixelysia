@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Window
-import Qt5Compat.GraphicalEffects
 import SddmComponents 2.0
 
 Rectangle {
@@ -59,7 +58,7 @@ Rectangle {
 
     Component.onCompleted: {
         fadeAnim.start();
-        keyboard.numLock = true;
+        if (typeof keyboard !== "undefined" && keyboard) keyboard.numLock = true;
     }
 
     NumberAnimation {

@@ -1,7 +1,5 @@
 import QtQuick
 import QtQuick.Window
-import Qt5Compat.GraphicalEffects
-import Qt.labs.folderlistmodel
 import SddmComponents 2.0
 
 Rectangle {
@@ -13,7 +11,6 @@ Rectangle {
     readonly property color lantern: "#f5aa5b"
     readonly property color lore: "#8498ab"
 
-    FolderListModel { id: fontFolder; folder: Qt.resolvedUrl("font"); nameFilters: ["*.ttf", "*.otf"] }
     ListView { id: userHelper; model: userModel; currentIndex: root.userIndex; opacity: 0; width: 100; height: 100; z: -100
         delegate: Item { property string uName: model.realName || model.name || ""; property string uLogin: model.name || "" }
     }

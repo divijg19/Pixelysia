@@ -4,8 +4,6 @@ import QtQuick.Layouts
 import QtQuick.Window
 import Qt5Compat.GraphicalEffects
 import QtMultimedia
-import Qt.labs.folderlistmodel
-
 Item {
     id: root
     width: 1920; height: 1080
@@ -20,7 +18,6 @@ Item {
     property bool userPopupOpen: false
     property bool loginError: false
 
-    FolderListModel { id: fontFolder; folder: Qt.resolvedUrl("font"); nameFilters: ["*.ttf", "*.otf"] }
 
     function capitalize(str) { if (!str) return ""; return str.charAt(0).toUpperCase() + str.slice(1); }
     function login() { 

@@ -36,11 +36,11 @@ func TestRuntimeCLIExecutionFlow(t *testing.T) {
 		"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
 	}
 
-	res := runPixelysiaCommand(t, env, "install", "--split")
+	res := runPixelysiaCommand(t, env, "install", "--with-assets", "--asset-dir", srcRoot)
 	if res.err != nil {
 		t.Fatalf("install failed: %v\nstderr=%s", res.err, res.stderr)
 	}
-	if !strings.Contains(res.stdout, "Installing theme: alpha") {
+	if !strings.Contains(res.stdout, "Installing theme: pixelysia") {
 		t.Fatalf("unexpected install output: %s", res.stdout)
 	}
 
@@ -93,14 +93,14 @@ func TestRuntimeNestedThemeFlow(t *testing.T) {
 		"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
 	}
 
-	res := runPixelysiaCommand(t, env, "install", "--split")
+	res := runPixelysiaCommand(t, env, "install", "--with-assets", "--asset-dir", srcRoot)
 	if res.err != nil {
-		t.Fatalf("split install failed: %v\nstderr=%s", res.err, res.stderr)
+		t.Fatalf("install failed: %v\nstderr=%s", res.err, res.stderr)
 	}
-	if !strings.Contains(res.stdout, "Installing theme: tui/Amber") {
+	if !strings.Contains(res.stdout, "Installing theme: pixelysia") {
 		t.Fatalf("unexpected install output: %s", res.stdout)
 	}
-	mustExistFile(t, filepath.Join(themesDir, "tui", "Amber", "Main.qml"))
+	mustExistFile(t, filepath.Join(themesDir, fullThemeName, "themes", "tui", "Amber", "Main.qml"))
 
 	res = runPixelysiaCommand(t, env, "set", "tui/Amber")
 	if res.err != nil {
@@ -125,11 +125,11 @@ func TestRuntimeNestedThemeFlow(t *testing.T) {
 		}
 	}
 
-	res = runPixelysiaCommand(t, env, "remove", "tui/Amber")
+	res = runPixelysiaCommand(t, env, "remove", fullThemeName)
 	if res.err != nil {
-		t.Fatalf("remove nested theme failed: %v\nstderr=%s", res.err, res.stderr)
+		t.Fatalf("remove bundle failed: %v\nstderr=%s", res.err, res.stderr)
 	}
-	mustNotExist(t, filepath.Join(themesDir, "tui", "Amber"))
+	mustNotExist(t, filepath.Join(themesDir, fullThemeName))
 }
 
 func TestRuntimeCLIErrorExitAndStderr(t *testing.T) {
@@ -148,11 +148,11 @@ func TestRuntimeCLIErrorExitAndStderr(t *testing.T) {
 		"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"),
 	}
 
-	res := runPixelysiaCommand(t, env, "install", "--split", "--theme", "alpha")
+	res := runPixelysiaCommand(t, env, "install", "alpha")
 	if res.err == nil {
 		t.Fatal("expected command to fail")
 	}
-	if !strings.Contains(res.stderr, "cannot be used together") {
+	if !strings.Contains(res.stderr, "install does not accept positional arguments") {
 		t.Fatalf("unexpected stderr: %s", res.stderr)
 	}
 }
@@ -163,6 +163,18 @@ func TestRuntimeSimulatedSDDMCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(srcRoot, "metadata.desktop"), []byte("[SddmGreeterTheme]\nName=Pixelysia"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcRoot, "Selection.qml"), []byte("import QtQuick\nQtObject { property string themeId: \"\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(srcRoot, "ui"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(srcRoot, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcRoot, "assets", "manifest.json"), []byte(`{"version":1,"assets":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(srcRoot, "fonts"), 0o755); err != nil {
@@ -203,7 +215,7 @@ func TestRuntimeSimulatedSDDMCompatibility(t *testing.T) {
 	mustExistFile(t, filepath.Join(fullRoot, "Main.qml"))
 	mustExistFile(t, filepath.Join(fullRoot, "metadata.desktop"))
 	mustExistFile(t, filepath.Join(fullRoot, "themes", "alpha", "Main.qml"))
-	mustExistFile(t, filepath.Join(fullRoot, "fonts", "A.ttf"))
+	mustExistFile(t, filepath.Join(fullRoot, "assets", "manifest.json"))
 
 	dispatcher, err := os.ReadFile(filepath.Join(fullRoot, "Main.qml"))
 	if err != nil {

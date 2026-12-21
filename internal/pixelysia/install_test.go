@@ -2,6 +2,8 @@ package pixelysia
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,18 +14,6 @@ import (
 	"testing"
 )
 
-func TestInstallRejectsMutuallyExclusiveOptions(t *testing.T) {
-	setupTestGlobals(t)
-
-	err := Install(InstallOptions{Split: true, Theme: "alpha"}, io.Discard)
-	if err == nil {
-		t.Fatal("expected install to fail for mutually exclusive options")
-	}
-	if !strings.Contains(err.Error(), "cannot be used together") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
 func TestInstallFullMode(t *testing.T) {
 	setupTestGlobals(t)
 
@@ -31,6 +21,7 @@ func TestInstallFullMode(t *testing.T) {
 	tmpRoot := t.TempDir()
 	sddmThemesDir = filepath.Join(tmpRoot, "themes")
 	fontDir = filepath.Join(tmpRoot, "fonts")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(tmpRoot, "cache"))
 
 	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
 		t.Fatal(err)
@@ -42,69 +33,19 @@ func TestInstallFullMode(t *testing.T) {
 		return exec.Command("true")
 	}
 
-	if err := Install(InstallOptions{}, io.Discard); err != nil {
+	if err := Install(InstallOptions{WithAssets: true, AssetDir: srcRoot}, io.Discard); err != nil {
 		t.Fatalf("Install full mode failed: %v", err)
 	}
 
 	fullRoot := filepath.Join(sddmThemesDir, fullThemeName)
 	mustExistFile(t, filepath.Join(fullRoot, "Main.qml"))
 	mustExistFile(t, filepath.Join(fullRoot, "themes", "alpha", "Main.qml"))
-	mustExistFile(t, filepath.Join(fullRoot, "fonts", "TestFont.ttf"))
+	mustExistFile(t, filepath.Join(fullRoot, "ui", "Shared.qml"))
+	mustExistFile(t, filepath.Join(fullRoot, "assets", "manifest.json"))
 	mustExistFile(t, filepath.Join(fontDir, "TestFont.ttf"))
 
 	if len(calls) == 0 || calls[0][0] != "fc-cache" || len(calls[0]) != 2 || calls[0][1] != "-f" {
 		t.Fatalf("expected fc-cache -f call, got %#v", calls)
-	}
-}
-
-func TestInstallSplitMode(t *testing.T) {
-	setupTestGlobals(t)
-
-	srcRoot := createSourceTree(t, []string{"alpha", "beta"})
-	tmpRoot := t.TempDir()
-	sddmThemesDir = filepath.Join(tmpRoot, "themes")
-	fontDir = filepath.Join(tmpRoot, "fonts")
-
-	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
-		t.Fatal(err)
-	}
-	commandRunner = func(name string, args ...string) *exec.Cmd {
-		return exec.Command("true")
-	}
-
-	if err := Install(InstallOptions{Split: true}, io.Discard); err != nil {
-		t.Fatalf("Install split mode failed: %v", err)
-	}
-
-	mustExistFile(t, filepath.Join(sddmThemesDir, "alpha", "Main.qml"))
-	mustExistFile(t, filepath.Join(sddmThemesDir, "beta", "Main.qml"))
-	if _, err := os.Stat(filepath.Join(sddmThemesDir, fullThemeName)); !os.IsNotExist(err) {
-		t.Fatalf("did not expect full theme directory, err=%v", err)
-	}
-}
-
-func TestInstallSingleThemeMode(t *testing.T) {
-	setupTestGlobals(t)
-
-	srcRoot := createSourceTree(t, []string{"alpha", "beta"})
-	tmpRoot := t.TempDir()
-	sddmThemesDir = filepath.Join(tmpRoot, "themes")
-	fontDir = filepath.Join(tmpRoot, "fonts")
-
-	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
-		t.Fatal(err)
-	}
-	commandRunner = func(name string, args ...string) *exec.Cmd {
-		return exec.Command("true")
-	}
-
-	if err := Install(InstallOptions{Theme: "beta"}, io.Discard); err != nil {
-		t.Fatalf("Install single theme failed: %v", err)
-	}
-
-	mustExistFile(t, filepath.Join(sddmThemesDir, "beta", "Main.qml"))
-	if _, err := os.Stat(filepath.Join(sddmThemesDir, "alpha")); !os.IsNotExist(err) {
-		t.Fatalf("did not expect alpha theme, err=%v", err)
 	}
 }
 
@@ -115,6 +56,9 @@ func TestInstallFailsWhenThemeMissingMainQML(t *testing.T) {
 	if err := os.Remove(filepath.Join(srcRoot, "themes", "broken", "Main.qml")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(srcRoot, "themes", "broken", "metadata.desktop"), []byte("[SddmGreeterTheme]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	tmpRoot := t.TempDir()
 	sddmThemesDir = filepath.Join(tmpRoot, "themes")
 	fontDir = filepath.Join(tmpRoot, "fonts")
@@ -126,7 +70,7 @@ func TestInstallFailsWhenThemeMissingMainQML(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := Install(InstallOptions{Theme: "broken"}, io.Discard)
+	err := Install(InstallOptions{}, io.Discard)
 	if err == nil {
 		t.Fatal("expected install to fail for invalid theme source")
 	}
@@ -142,6 +86,7 @@ func TestInstallReportsFontCacheFailure(t *testing.T) {
 	tmpRoot := t.TempDir()
 	sddmThemesDir = filepath.Join(tmpRoot, "themes")
 	fontDir = filepath.Join(tmpRoot, "fonts")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(tmpRoot, "cache"))
 
 	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
 		t.Fatal(err)
@@ -151,7 +96,7 @@ func TestInstallReportsFontCacheFailure(t *testing.T) {
 		return exec.Command("false")
 	}
 
-	err := Install(InstallOptions{}, io.Discard)
+	err := Install(InstallOptions{WithAssets: true, AssetDir: srcRoot}, io.Discard)
 	if err == nil {
 		t.Fatal("expected install to fail when fc-cache command fails")
 	}
@@ -175,8 +120,8 @@ func TestInstallAndListIntegration(t *testing.T) {
 		return exec.Command("true")
 	}
 
-	if err := Install(InstallOptions{Split: true}, io.Discard); err != nil {
-		t.Fatalf("split install failed: %v", err)
+	if err := Install(InstallOptions{}, io.Discard); err != nil {
+		t.Fatalf("install failed: %v", err)
 	}
 
 	var out bytes.Buffer
@@ -184,7 +129,7 @@ func TestInstallAndListIntegration(t *testing.T) {
 		t.Fatalf("ListThemes failed: %v", err)
 	}
 
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	lines := strings.Fields(out.String())
 	if len(lines) != 2 {
 		t.Fatalf("expected 2 themes, got %d (%q)", len(lines), out.String())
 	}
@@ -208,7 +153,7 @@ func TestInstallIdempotentReinstall(t *testing.T) {
 		return exec.Command("true")
 	}
 
-	if err := Install(InstallOptions{Split: true}, io.Discard); err != nil {
+	if err := Install(InstallOptions{}, io.Discard); err != nil {
 		t.Fatalf("first install failed: %v", err)
 	}
 	firstCount, err := countTreeEntries(sddmThemesDir)
@@ -216,7 +161,7 @@ func TestInstallIdempotentReinstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Install(InstallOptions{Split: true}, io.Discard); err != nil {
+	if err := Install(InstallOptions{}, io.Discard); err != nil {
 		t.Fatalf("second install failed: %v", err)
 	}
 	secondCount, err := countTreeEntries(sddmThemesDir)
@@ -246,27 +191,6 @@ func TestInstallFailsForInvalidSourceEnv(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), sourceDirEnv) {
 		t.Fatalf("expected error to mention source env var, got %v", err)
-	}
-}
-
-func TestInstallSingleThemeMissing(t *testing.T) {
-	setupTestGlobals(t)
-
-	srcRoot := createSourceTree(t, []string{"alpha"})
-	tmpRoot := t.TempDir()
-	sddmThemesDir = filepath.Join(tmpRoot, "themes")
-	fontDir = filepath.Join(tmpRoot, "fonts")
-	commandRunner = func(name string, args ...string) *exec.Cmd {
-		return exec.Command("true")
-	}
-
-	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
-		t.Fatal(err)
-	}
-
-	err := Install(InstallOptions{Theme: "missing"}, io.Discard)
-	if err == nil {
-		t.Fatal("expected single theme install to fail for missing theme")
 	}
 }
 
@@ -350,12 +274,35 @@ func createSourceTree(t *testing.T, themes []string) string {
 	if err := os.WriteFile(filepath.Join(root, "metadata.desktop"), []byte("[SddmGreeterTheme]"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "Selection.qml"), []byte("import QtQuick\nQtObject { property string themeId: \"\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	fontsDir := filepath.Join(root, "fonts")
 	if err := os.MkdirAll(fontsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fontsDir, "TestFont.ttf"), []byte("font"), 0o644); err != nil {
+	fontData := []byte("font")
+	if err := os.WriteFile(filepath.Join(fontsDir, "TestFont.ttf"), fontData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	uiDir := filepath.Join(root, "ui")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(uiDir, "Shared.qml"), []byte("import QtQuick\nItem {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fontSum := sha256.Sum256(fontData)
+	manifest := fmt.Sprintf(`{"version":1,"assets":[{"kind":"font","path":"fonts/TestFont.ttf","family":"TestFont","sha256":"%x","size":%d,"object":"v1/%x.ttf"}]}`,
+		fontSum, len(fontData), fontSum)
+	assetsDir := filepath.Join(root, "assets")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(assetsDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -481,80 +428,6 @@ func TestInstallFullModeWithNestedThemes(t *testing.T) {
 	mustExistFile(t, filepath.Join(fullRoot, "themes", "tui", "Emerald", "Main.qml"))
 }
 
-func TestInstallSplitModeWithNestedThemes(t *testing.T) {
-	setupTestGlobals(t)
-
-	srcRoot := createNestedSourceTree(t)
-	tmpRoot := t.TempDir()
-	sddmThemesDir = filepath.Join(tmpRoot, "themes")
-	fontDir = filepath.Join(tmpRoot, "fonts")
-	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
-		t.Fatal(err)
-	}
-	commandRunner = func(name string, args ...string) *exec.Cmd {
-		return exec.Command("true")
-	}
-
-	if err := Install(InstallOptions{Split: true}, io.Discard); err != nil {
-		t.Fatalf("split install failed: %v", err)
-	}
-
-	mustExistFile(t, filepath.Join(sddmThemesDir, "forest", "Main.qml"))
-	mustExistFile(t, filepath.Join(sddmThemesDir, "tui", "Amber", "Main.qml"))
-	mustExistFile(t, filepath.Join(sddmThemesDir, "tui", "Emerald", "Main.qml"))
-
-	// The category directory itself must not be installed as a theme.
-	mustNotExist(t, filepath.Join(sddmThemesDir, "tui", "Main.qml"))
-	mustNotExist(t, filepath.Join(sddmThemesDir, "tui", "metadata.desktop"))
-}
-
-func TestInstallSingleNestedTheme(t *testing.T) {
-	setupTestGlobals(t)
-
-	srcRoot := createNestedSourceTree(t)
-	tmpRoot := t.TempDir()
-	sddmThemesDir = filepath.Join(tmpRoot, "themes")
-	fontDir = filepath.Join(tmpRoot, "fonts")
-	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
-		t.Fatal(err)
-	}
-	commandRunner = func(name string, args ...string) *exec.Cmd {
-		return exec.Command("true")
-	}
-
-	if err := Install(InstallOptions{Theme: "tui/Amber"}, io.Discard); err != nil {
-		t.Fatalf("single nested theme install failed: %v", err)
-	}
-
-	mustExistFile(t, filepath.Join(sddmThemesDir, "tui", "Amber", "Main.qml"))
-	mustNotExist(t, filepath.Join(sddmThemesDir, "tui", "Emerald"))
-	mustNotExist(t, filepath.Join(sddmThemesDir, "forest"))
-}
-
-func TestInstallRejectsCategoryAsTheme(t *testing.T) {
-	setupTestGlobals(t)
-
-	srcRoot := createNestedSourceTree(t)
-	tmpRoot := t.TempDir()
-	sddmThemesDir = filepath.Join(tmpRoot, "themes")
-	fontDir = filepath.Join(tmpRoot, "fonts")
-	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
-		t.Fatal(err)
-	}
-	commandRunner = func(name string, args ...string) *exec.Cmd {
-		return exec.Command("true")
-	}
-
-	err := Install(InstallOptions{Theme: "tui"}, io.Discard)
-	if err == nil {
-		t.Fatal("expected installing a category directory to fail")
-	}
-	if !strings.Contains(err.Error(), "tui") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	mustNotExist(t, filepath.Join(sddmThemesDir, "tui"))
-}
-
 func TestInstallMalformedThemeLeavesNoPartialState(t *testing.T) {
 	setupTestGlobals(t)
 
@@ -577,19 +450,17 @@ func TestInstallMalformedThemeLeavesNoPartialState(t *testing.T) {
 		return exec.Command("true")
 	}
 
-	for _, opts := range []InstallOptions{{}, {Split: true}} {
-		err := Install(opts, io.Discard)
-		if err == nil {
-			t.Fatalf("expected install %+v to fail for malformed theme", opts)
-		}
-		if !strings.Contains(err.Error(), "malformed") {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		mustNotExist(t, filepath.Join(fontDir, "TestFont.ttf"))
-		mustNotExist(t, filepath.Join(sddmThemesDir, fullThemeName))
-		mustNotExist(t, filepath.Join(sddmThemesDir, "forest"))
-		mustNotExist(t, filepath.Join(sddmThemesDir, "tui"))
+	err := Install(InstallOptions{}, io.Discard)
+	if err == nil {
+		t.Fatal("expected install to fail for malformed theme")
 	}
+	if !strings.Contains(err.Error(), "malformed") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	mustNotExist(t, filepath.Join(fontDir, "TestFont.ttf"))
+	mustNotExist(t, filepath.Join(sddmThemesDir, fullThemeName))
+	mustNotExist(t, filepath.Join(sddmThemesDir, "forest"))
+	mustNotExist(t, filepath.Join(sddmThemesDir, "tui"))
 }
 
 func TestListThemesReportsNestedIdentifiers(t *testing.T) {
@@ -606,38 +477,8 @@ func TestListThemesReportsNestedIdentifiers(t *testing.T) {
 		return exec.Command("true")
 	}
 
-	if err := Install(InstallOptions{Split: true}, io.Discard); err != nil {
-		t.Fatalf("split install failed: %v", err)
-	}
-
-	var out bytes.Buffer
-	if err := ListThemes(&out); err != nil {
-		t.Fatalf("ListThemes failed: %v", err)
-	}
-
-	got := strings.Split(strings.TrimSpace(out.String()), "\n")
-	expected := []string{"forest", "tui/Amber", "tui/Emerald"}
-	if strings.Join(got, ",") != strings.Join(expected, ",") {
-		t.Fatalf("expected listed themes %v, got %v (%q)", expected, got, out.String())
-	}
-}
-
-func TestListThemesDoesNotDescendIntoBundles(t *testing.T) {
-	setupTestGlobals(t)
-
-	srcRoot := createNestedSourceTree(t)
-	tmpRoot := t.TempDir()
-	sddmThemesDir = filepath.Join(tmpRoot, "themes")
-	fontDir = filepath.Join(tmpRoot, "fonts")
-	if err := os.Setenv(sourceDirEnv, srcRoot); err != nil {
-		t.Fatal(err)
-	}
-	commandRunner = func(name string, args ...string) *exec.Cmd {
-		return exec.Command("true")
-	}
-
 	if err := Install(InstallOptions{}, io.Discard); err != nil {
-		t.Fatalf("full install failed: %v", err)
+		t.Fatalf("install failed: %v", err)
 	}
 
 	var out bytes.Buffer
@@ -646,8 +487,9 @@ func TestListThemesDoesNotDescendIntoBundles(t *testing.T) {
 	}
 
 	got := strings.Fields(out.String())
-	if len(got) != 1 || got[0] != fullThemeName {
-		t.Fatalf("expected only the full bundle to be listed, got %v", got)
+	expected := []string{"forest", "tui/Amber", "tui/Emerald"}
+	if strings.Join(got, ",") != strings.Join(expected, ",") {
+		t.Fatalf("expected listed themes %v, got %v (%q)", expected, got, out.String())
 	}
 }
 

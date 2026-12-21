@@ -39,7 +39,7 @@ Rectangle {
     width: Screen.width
     height: Screen.height
     color: "#6eb3ac"
-    Component.onCompleted: { fadeAnim.start(); keyboard.numLock = true }
+    Component.onCompleted: { fadeAnim.start(); if (typeof keyboard !== "undefined" && keyboard) keyboard.numLock = true }
 
 
 

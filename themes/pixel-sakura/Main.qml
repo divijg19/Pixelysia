@@ -1,5 +1,4 @@
 import QtQuick
-import Qt5Compat.GraphicalEffects
 import QtQuick.Window
 import SddmComponents 2.0
 
@@ -31,7 +30,7 @@ Rectangle {
 
     Component.onCompleted: {
         entryAnim.start();
-        keyboard.numLock = true;
+        if (typeof keyboard !== "undefined" && keyboard) keyboard.numLock = true;
     }
 
     // Cursor Fix

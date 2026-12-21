@@ -1,11 +1,13 @@
 package pixelysia
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -20,16 +22,17 @@ var (
 )
 
 type InstallOptions struct {
-	Split bool
-	Theme string
+	WithAssets bool
+	AssetDir   string
 }
 
 func Install(opts InstallOptions, out io.Writer) error {
-	if err := requireNoMutuallyExclusive(opts.Split, opts.Theme); err != nil {
+	srcRoot, err := detectSourceRoot()
+	if err != nil {
 		return err
 	}
 
-	srcRoot, err := detectSourceRoot()
+	manifest, err := LoadAssetManifest(filepath.Join(srcRoot, "assets", "manifest.json"))
 	if err != nil {
 		return err
 	}
@@ -37,27 +40,10 @@ func Install(opts InstallOptions, out io.Writer) error {
 	// Discover and validate the complete theme set before touching the
 	// system so that a broken source tree cannot leave a partially
 	// completed installation behind.
-	var themeNames []string
-	switch {
-	case opts.Split:
-		themeNames, err = discoverSourceThemes(srcRoot)
-		if err != nil {
-			return err
-		}
-	case opts.Theme != "":
-		if err := validateThemeName(opts.Theme); err != nil {
-			return fmt.Errorf("invalid theme %q: %w", opts.Theme, err)
-		}
-		themeNames = []string{opts.Theme}
-	default:
-		// Full mode validates every discovered theme up front as well;
-		// installation itself copies the whole themes tree.
-		themeNames, err = discoverSourceThemes(srcRoot)
-		if err != nil {
-			return err
-		}
+	themeNames, err := discoverSourceThemes(srcRoot)
+	if err != nil {
+		return err
 	}
-
 	for _, name := range themeNames {
 		src := filepath.Join(srcRoot, "themes", filepath.FromSlash(name))
 		if err := validateThemeSource(src); err != nil {
@@ -65,54 +51,46 @@ func Install(opts InstallOptions, out io.Writer) error {
 		}
 	}
 
-	if _, err := fmt.Fprintln(out, "Installing fonts..."); err != nil {
+	cacheDir, err := DefaultAssetCacheDir()
+	if err != nil {
 		return err
 	}
-	if err := installFonts(srcRoot); err != nil {
-		return err
+
+	if opts.WithAssets {
+		fetcher := AssetFetcher{
+			Manifest: manifest,
+			Client:   DefaultAssetHTTPClient(),
+			DestDir:  cacheDir,
+			LocalDir: opts.AssetDir,
+		}
+		for _, entry := range manifest.Assets {
+			if _, err := fetcher.Fetch(context.Background(), entry); err != nil {
+				return fmt.Errorf("fetch asset %s: %w", entry.ID(), err)
+			}
+		}
+
+		if _, err := fmt.Fprintln(out, "Installing fonts..."); err != nil {
+			return err
+		}
+		if err := installFonts(cacheDir, manifest); err != nil {
+			return err
+		}
 	}
 
 	if err := os.MkdirAll(sddmThemesDir, 0o755); err != nil {
 		return fmt.Errorf("create themes directory: %w", err)
 	}
 
-	switch {
-	case opts.Split:
-		for _, name := range themeNames {
-			if _, err := fmt.Fprintf(out, "Installing theme: %s\n", name); err != nil {
-				return err
-			}
-			if err := installSingleSplitTheme(srcRoot, name); err != nil {
-				return err
-			}
-		}
-		return nil
-
-	case opts.Theme != "":
-		if _, err := fmt.Fprintf(out, "Installing theme: %s\n", opts.Theme); err != nil {
-			return err
-		}
-		if err := installSingleSplitTheme(srcRoot, opts.Theme); err != nil {
-			return err
-		}
-		return nil
-
-	default:
-		if _, err := fmt.Fprintf(out, "Installing theme: %s\n", fullThemeName); err != nil {
-			return err
-		}
-		return installFullTheme(srcRoot)
+	if _, err := fmt.Fprintf(out, "Installing theme: %s\n", fullThemeName); err != nil {
+		return err
 	}
+	return installFullTheme(srcRoot, manifest, cacheDir, opts.WithAssets)
 }
 
-func installFonts(srcRoot string) error {
-	srcPattern := filepath.Join(srcRoot, "fonts", "*.ttf")
-	fonts, err := filepath.Glob(srcPattern)
-	if err != nil {
-		return fmt.Errorf("read font sources: %w", err)
-	}
+func installFonts(assetRoot string, manifest AssetManifest) error {
+	fonts := manifest.Select(AssetKindFont, "")
 	if len(fonts) == 0 {
-		return errors.New("no .ttf files found in fonts directory")
+		return nil
 	}
 
 	tmpDir, err := os.MkdirTemp("", ".pixelysia-fonts-")
@@ -133,8 +111,12 @@ func installFonts(srcRoot string) error {
 		return fmt.Errorf("set temp fonts ownership: %w", err)
 	}
 
-	for _, src := range fonts {
-		dst := filepath.Join(tmpDir, filepath.Base(src))
+	for _, entry := range fonts {
+		src := filepath.Join(assetRoot, entry.LocalPath())
+		if err := VerifyAssetFile(src, entry); err != nil {
+			return fmt.Errorf("verify font %s: %w", entry.ID(), err)
+		}
+		dst := filepath.Join(tmpDir, entry.FileName())
 		if err := copyFile(src, dst, 0o644); err != nil {
 			return err
 		}
@@ -158,7 +140,10 @@ func installFonts(srcRoot string) error {
 	return nil
 }
 
-func installFullTheme(srcRoot string) error {
+func installFullTheme(srcRoot string, manifest AssetManifest, cacheDir string, withAssets bool) error {
+	previousSelection, _ := ReadSelection(SelectionPath())
+	installedBundle := filepath.Join(sddmThemesDir, fullThemeName)
+
 	tmpDir, err := os.MkdirTemp("", ".pixelysia-theme-")
 	if err != nil {
 		return fmt.Errorf("create temp theme directory: %w", err)
@@ -185,13 +170,57 @@ func installFullTheme(srcRoot string) error {
 		}
 	}
 
+	selection := filepath.Join(srcRoot, selectionFile)
+	if err := ensureRegularFile(selection); err != nil {
+		return fmt.Errorf("validate dispatcher %s: %w", selectionFile, err)
+	}
+	if err := copyFile(selection, filepath.Join(tmpDir, selectionFile), 0o644); err != nil {
+		return err
+	}
+
 	// All source themes were discovered and validated by Install before
 	// this function was reached.
 	if err := copyDir(filepath.Join(srcRoot, "themes"), filepath.Join(tmpDir, "themes")); err != nil {
 		return err
 	}
-	if err := copyDir(filepath.Join(srcRoot, "fonts"), filepath.Join(tmpDir, "fonts")); err != nil {
+	if err := copyDir(filepath.Join(srcRoot, "ui"), filepath.Join(tmpDir, "ui")); err != nil {
 		return err
+	}
+	if err := copyFile(filepath.Join(srcRoot, "assets", "manifest.json"), filepath.Join(tmpDir, "assets", "manifest.json"), 0o644); err != nil {
+		return err
+	}
+
+	// Install media from the verified cache, or carry existing media across
+	// a code-only reinstall. Missing media is a supported fallback state.
+	for _, entry := range manifest.Select(AssetKindBackground, "") {
+		dst := filepath.Join(tmpDir, "themes", filepath.FromSlash(entry.Theme), entry.Path)
+		if withAssets {
+			src := filepath.Join(cacheDir, entry.LocalPath())
+			if err := VerifyAssetFile(src, entry); err != nil {
+				return fmt.Errorf("verify media %s: %w", entry.ID(), err)
+			}
+			if err := copyFile(src, dst, 0o644); err != nil {
+				return err
+			}
+			continue
+		}
+
+		existing := filepath.Join(installedBundle, "themes", filepath.FromSlash(entry.Theme), entry.Path)
+		if info, err := os.Stat(existing); err == nil && info.Mode().IsRegular() {
+			if err := copyFile(existing, dst, 0o644); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Preserve a valid pin across reinstalls; a stale pin is dropped.
+	if previousSelection != "" {
+		pinnedMain := filepath.Join(tmpDir, "themes", filepath.FromSlash(previousSelection), "Main.qml")
+		if err := ensureRegularFile(pinnedMain); err == nil {
+			if err := WriteSelection(filepath.Join(tmpDir, selectionFile), previousSelection); err != nil {
+				return err
+			}
+		}
 	}
 
 	if err := setOwnershipAndModeRecursive(tmpDir, requiredUID, requiredGID, 0o644, 0o755); err != nil {
@@ -206,62 +235,49 @@ func installFullTheme(srcRoot string) error {
 	return nil
 }
 
-func installSingleSplitTheme(srcRoot string, themeName string) error {
-	if err := validateThemeName(themeName); err != nil {
-		return err
-	}
-
-	src := filepath.Join(srcRoot, "themes", themeName)
-	if err := validateThemeSource(src); err != nil {
-		return fmt.Errorf("theme %q not found in source: %w", themeName, err)
-	}
-
-	dst, err := themePath(themeName)
-	if err != nil {
-		return err
-	}
-
-	tmpDir, err := os.MkdirTemp("", ".pixelysia-split-")
-	if err != nil {
-		return fmt.Errorf("create temp split theme directory: %w", err)
-	}
-	cleanupTmp := true
-	defer func() {
-		if cleanupTmp {
-			_ = os.RemoveAll(tmpDir)
-		}
-	}()
-
-	if err := copyDir(src, tmpDir); err != nil {
-		return err
-	}
-	if err := setOwnershipAndModeRecursive(tmpDir, requiredUID, requiredGID, 0o644, 0o755); err != nil {
-		return err
-	}
-
-	if err := replaceDirAtomic(tmpDir, dst); err != nil {
-		return err
-	}
-	cleanupTmp = false
-	return nil
-}
-
-// ListThemes prints the identifiers of all installed themes, sorted
-// lexically. Detection uses the canonical classifier with installed-tree
-// semantics: Main.qml or metadata.desktop marks an installed theme, and the
-// full bundle counts as one theme rather than exposing its internals.
+// ListThemes prints the internal themes of the installed bundle, sorted
+// lexically. The pinned theme is marked with '*'.
 func ListThemes(out io.Writer) error {
-	names, err := collectInstalledThemes()
+	if err := ensureDirectory(filepath.Join(sddmThemesDir, fullThemeName)); err != nil {
+		return errors.New("pixelysia bundle is not installed")
+	}
+
+	pinned, err := ReadSelection(SelectionPath())
+	if err != nil {
+		return err
+	}
+	names, err := collectBundleThemes()
 	if err != nil {
 		return fmt.Errorf("read installed themes: %w", err)
 	}
 
 	for _, name := range names {
-		if _, err := fmt.Fprintln(out, name); err != nil {
+		prefix := "  "
+		if name == pinned {
+			prefix = "* "
+		}
+		if _, err := fmt.Fprintf(out, "%s%s\n", prefix, name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func collectBundleThemes() ([]string, error) {
+	root := filepath.Join(sddmThemesDir, fullThemeName, "themes")
+	names := make([]string, 0)
+	err := walkThemeTree(root, func(id string, _ string, hasMain bool, _ bool) error {
+		if !hasMain {
+			return fmt.Errorf("malformed theme directory %q: missing required Main.qml", id)
+		}
+		names = append(names, id)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // RemoveTheme deletes an installed theme. Removal is explicit and remains
@@ -331,6 +347,10 @@ func detectSourceRoot() (string, error) {
 		candidates = append(candidates, exeDir, filepath.Clean(filepath.Join(exeDir, "..")))
 	}
 
+	// The installed bundle is a valid source tree, which lets a later
+	// `install --with-assets` hydrate an existing installation.
+	candidates = append(candidates, filepath.Join(sddmThemesDir, fullThemeName))
+
 	seen := make(map[string]struct{})
 	for _, c := range candidates {
 		if c == "" {
@@ -351,18 +371,24 @@ func detectSourceRoot() (string, error) {
 		return abs, nil
 	}
 
-	return "", errors.New("unable to locate Pixelysia source directory; run from the repository root or set PIXELYSIA_SOURCE_DIR to a directory containing Main.qml, themes/, and fonts/")
+	return "", errors.New("unable to locate Pixelysia source directory; run from the repository root or set PIXELYSIA_SOURCE_DIR to a directory containing Main.qml, Selection.qml, themes/, ui/, and assets/manifest.json")
 }
 
 func validateSourceRoot(root string) error {
 	if err := ensureRegularFile(filepath.Join(root, "Main.qml")); err != nil {
 		return fmt.Errorf("missing dispatcher Main.qml: %w", err)
 	}
+	if err := ensureRegularFile(filepath.Join(root, selectionFile)); err != nil {
+		return fmt.Errorf("missing dispatcher %s: %w", selectionFile, err)
+	}
 	if err := ensureDirectory(filepath.Join(root, "themes")); err != nil {
 		return fmt.Errorf("missing themes directory: %w", err)
 	}
-	if err := ensureDirectory(filepath.Join(root, "fonts")); err != nil {
-		return fmt.Errorf("missing fonts directory: %w", err)
+	if err := ensureDirectory(filepath.Join(root, "ui")); err != nil {
+		return fmt.Errorf("missing shared ui directory: %w", err)
+	}
+	if err := ensureRegularFile(filepath.Join(root, "assets", "manifest.json")); err != nil {
+		return fmt.Errorf("missing asset manifest: %w", err)
 	}
 	return nil
 }

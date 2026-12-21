@@ -1,3 +1,4 @@
-pixelysia
-!cmd/pixelysia/
-!internal/pixelysia/
+/pixelysia
+/dist/
+/.wrangler/
+/hosting/lib/manifest.json

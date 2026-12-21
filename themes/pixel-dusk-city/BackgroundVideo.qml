@@ -1,25 +1,8 @@
 import QtQuick
-import QtQuick.Window
-import QtMultimedia
+import "../../ui"
 
-Item {
-    readonly property real s: Screen.height / 768
+Background {
     anchors.fill: parent
-
-        MediaPlayer {
-            id: mediaplayer
-            source: "bg.mp4"
-            autoPlay: true
-            loops: MediaPlayer.Infinite
-            videoOutput: videoOutput
-        }
-        
-
-
-    VideoOutput {
-        id: videoOutput
-        anchors.fill: parent
-        fillMode: VideoOutput.PreserveAspectCrop
-    }
+    source: Qt.resolvedUrl("bg.mp4")
+    mediaType: "video"
 }
-

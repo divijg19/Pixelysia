@@ -55,12 +55,14 @@ source "$(dirname "$0")/../install.sh"
 
 make_fixture() { # $1=name -> $SB/rel/$1 with coherent binary+payload+checksums
 	local d="$SB/rel/$1"
-	mkdir -p "$d/pl/themes/tui/Amber" "$d/pl/fonts"
+	mkdir -p "$d/pl/themes/tui/Amber" "$d/pl/ui" "$d/pl/assets"
 	printf 'binary-%s' "$1" > "$d/pixelysia-linux-amd64"
 	printf 'arm-%s' "$1" > "$d/pixelysia-linux-arm64"
 	printf 'q-%s' "$1" > "$d/pl/Main.qml"; printf 'm' > "$d/pl/metadata.desktop"
-	printf 't' > "$d/pl/themes/tui/Amber/Main.qml"; printf 'f' > "$d/pl/fonts/f.ttf"
-	tar -czf "$d/pixelysia-payload.tar.gz" -C "$d/pl" Main.qml metadata.desktop themes fonts
+	printf 's' > "$d/pl/Selection.qml"
+	printf 't' > "$d/pl/themes/tui/Amber/Main.qml"; printf 'u' > "$d/pl/ui/Shared.qml"
+	printf '{"version":1,"assets":[]}' > "$d/pl/assets/manifest.json"
+	tar -czf "$d/pixelysia-payload.tar.gz" -C "$d/pl" Main.qml Selection.qml metadata.desktop themes ui assets
 	( cd "$d" && sha256sum pixelysia-linux-amd64 pixelysia-linux-arm64 pixelysia-payload.tar.gz > pixelysia-checksums.txt )
 }
 
@@ -134,8 +136,9 @@ export PIXELYSIA_RELEASE_TAG=nonexistent
 
 echo "== local checkout mode uses local source"
 unset PIXELYSIA_RELEASE_TAG
-mkdir -p "$SB/checkout/themes" "$SB/checkout/fonts"; : > "$SB/checkout/Main.qml"
-SCRIPT_DIR_OVERRIDE="$SB/checkout"
+mkdir -p "$SB/checkout/themes" "$SB/checkout/ui" "$SB/checkout/assets"
+: > "$SB/checkout/Main.qml"; : > "$SB/checkout/Selection.qml"
+: > "$SB/checkout/assets/manifest.json"
 # Re-source with SCRIPT_DIR pointed at the fake checkout by running main in a subshell
 (
 	SCRIPT_DIR="$SB/checkout"

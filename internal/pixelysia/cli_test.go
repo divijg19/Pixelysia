@@ -7,22 +7,6 @@ import (
 	"testing"
 )
 
-func TestCLIInstallRejectsMutuallyExclusiveFlags(t *testing.T) {
-	setupTestGlobals(t)
-
-	var out bytes.Buffer
-	var errOut bytes.Buffer
-	cli := NewCLI(&out, &errOut)
-
-	code := cli.Run([]string{"install", "--split", "--theme", "alpha"})
-	if code == 0 {
-		t.Fatal("expected non-zero exit code")
-	}
-	if !strings.Contains(errOut.String(), "cannot be used together") {
-		t.Fatalf("expected mutual exclusion error, got: %s", errOut.String())
-	}
-}
-
 func TestCLIMissingSetArgument(t *testing.T) {
 	setupTestGlobals(t)
 
@@ -34,7 +18,7 @@ func TestCLIMissingSetArgument(t *testing.T) {
 	if code == 0 {
 		t.Fatal("expected non-zero exit code")
 	}
-	if !strings.Contains(errOut.String(), "set requires exactly one theme name") {
+	if !strings.Contains(errOut.String(), "set requires exactly one theme name or --random") {
 		t.Fatalf("unexpected stderr: %s", errOut.String())
 	}
 }

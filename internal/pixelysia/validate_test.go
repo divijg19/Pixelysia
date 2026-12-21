@@ -15,10 +15,18 @@ func createValidateFixture(t *testing.T) (string, func(id string)) {
 	t.Helper()
 
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "fonts"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{"fonts", "ui", "assets"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(root, "fonts", "F.ttf"), []byte("f"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Selection.qml"), []byte("QtObject { property string themeId: \"\" }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "assets", "manifest.json"), []byte(`{"version":1,"assets":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -87,8 +95,36 @@ func TestValidateBrokenBackgroundReference(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected broken background reference to fail:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), "background=missing.mp4 does not exist") {
+	if !strings.Contains(out.String(), "background=missing.mp4 is neither present locally nor declared in assets/manifest.json") {
 		t.Fatalf("unexpected output:\n%s", out.String())
+	}
+}
+
+func TestValidateHostedBackgroundReference(t *testing.T) {
+	setupTestGlobals(t)
+
+	root, addTheme := createValidateFixture(t)
+	addTheme("pixel-hosted")
+	writeDispatcher(t, root, "themes/pixel-hosted/Main.qml")
+	if err := os.WriteFile(filepath.Join(root, "themes", "pixel-hosted", "theme.conf"),
+		[]byte("[General]\nbackground=bg.mp4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	entry := testAsset([]byte("hosted"))
+	entry.Theme = "pixel-hosted"
+	manifest := AssetManifest{Version: 1, Assets: []AssetEntry{entry}}
+	data, err := MarshalAssetManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "assets", "manifest.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := ValidateSource(root, &out); err != nil {
+		t.Fatalf("expected hosted background to validate: %v\n%s", err, out.String())
 	}
 }
 

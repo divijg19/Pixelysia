@@ -69,7 +69,7 @@ Item {
     }
 
     Component.onCompleted: {
-        keyboard.numLock = true
+        if (typeof keyboard !== "undefined" && keyboard) keyboard.numLock = true
         if (userHelper.currentItem && userHelper.currentItem.uName) {
             root.displayUserName = userHelper.currentItem.uName.toUpperCase()
         } else if (typeof userModel !== "undefined" && userModel.lastUser) {

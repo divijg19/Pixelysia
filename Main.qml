@@ -1,7 +1,10 @@
 import QtQuick
 
 Loader {
+    id: root
     anchors.fill: parent
+
+    Selection { id: selection }
 
     function random(arr) {
         return arr[Math.floor(Math.random() * arr.length)]
@@ -80,5 +83,5 @@ Loader {
         tui(), tui()
     ]
 
-    source: random(pool)
+    source: selection.themeId !== "" ? "themes/" + selection.themeId + "/Main.qml" : random(pool)
 }

@@ -16,10 +16,10 @@ jobs:
         goarch: [amd64, arm64]
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
@@ -49,8 +49,6 @@ jobs:
           path: dist/pixelysia-linux-${{ matrix.goarch }}
 
   # The release job owns the entire runtime payload production contract.
-  # This is the single place where Git LFS is hydrated for packaging, so no
-  # large payload ever transits Actions artifact storage.
   release:
     runs-on: ubuntu-latest
     needs: build
@@ -58,22 +56,22 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          lfs: true
+        uses: actions/checkout@v7
 
       - name: Verify Source Tree
         run: |
           test -f Main.qml
+          test -f Selection.qml
           test -f metadata.desktop
           test -d themes
-          test -d fonts
+          test -d ui
+          test -f assets/manifest.json
           test -f themes/tui/Amber/Main.qml
 
       - name: Build Runtime Payload
         run: |
           mkdir -p dist
-          tar -czf dist/pixelysia-payload.tar.gz Main.qml metadata.desktop themes fonts
+          tar -czf dist/pixelysia-payload.tar.gz Main.qml Selection.qml metadata.desktop themes ui assets
 
       - name: Verify Runtime Payload
         run: |
@@ -82,12 +80,19 @@ jobs:
           trap 'rm -f "$listing"' EXIT
           tar -tzf dist/pixelysia-payload.tar.gz > "$listing"
           grep -qx 'Main.qml' "$listing"
+          grep -qx 'Selection.qml' "$listing"
           grep -qx 'metadata.desktop' "$listing"
+          grep -qx 'assets/manifest.json' "$listing"
           grep -qx 'themes/tui/Amber/Main.qml' "$listing"
-          grep -q 'fonts/.*\.ttf' "$listing"
-          # The archive must contain exactly the four payload roots.
+          grep -q 'ui/.*\.qml' "$listing"
+          # Binary assets live on the asset host, never in the release payload.
+          if grep -Eq '\.(mp4|webm|png|ttf)$' "$listing"; then
+            echo "unexpected binary asset in payload" >&2
+            exit 1
+          fi
+          # The archive must contain exactly the known payload roots.
           awk -F/ '{print $1}' "$listing" | LC_ALL=C sort -u |
-            diff -u <(printf 'Main.qml\nfonts\nmetadata.desktop\nthemes\n') -
+            diff -u <(printf 'Main.qml\nSelection.qml\nassets\nmetadata.desktop\nthemes\nui\n') -
 
       - name: Download Built Binaries
         uses: actions/download-artifact@v4

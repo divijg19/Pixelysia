@@ -1,7 +1,5 @@
 import QtQuick
 import QtQuick.Window
-import Qt5Compat.GraphicalEffects
-import Qt.labs.folderlistmodel
 import SddmComponents 2.0
 
 Rectangle {
@@ -37,11 +35,6 @@ Rectangle {
 
     TextConstants { id: textConstants }
     
-    FolderListModel {
-        id: fontFolder
-        folder: Qt.resolvedUrl("font")
-        nameFilters: ["*.ttf", "*.otf"]
-    }
 
     
     // Shared font name string — accessible from everywhere in this file

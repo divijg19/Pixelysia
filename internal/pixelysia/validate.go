@@ -45,6 +45,11 @@ func ValidateSource(srcRoot string, out io.Writer) error {
 		return err
 	}
 
+	manifest, err := LoadAssetManifest(filepath.Join(srcRoot, "assets", "manifest.json"))
+	if err != nil {
+		return err
+	}
+
 	fatals := 0
 	informative := 0
 	ok := 0
@@ -61,7 +66,7 @@ func ValidateSource(srcRoot string, out io.Writer) error {
 	}
 
 	for _, t := range themes {
-		findings := checkDiscoveredTheme(t)
+		findings := checkDiscoveredTheme(t, manifest)
 		if len(findings) == 0 {
 			ok++
 			fmt.Fprintf(out, "[OK] %s\n", t.ID)
@@ -95,7 +100,7 @@ func ValidateSource(srcRoot string, out io.Writer) error {
 
 // validateThemeSource checks a single discovered theme and returns its
 // findings.
-func checkDiscoveredTheme(t Theme) []validationFinding {
+func checkDiscoveredTheme(t Theme, manifest AssetManifest) []validationFinding {
 	var findings []validationFinding
 
 	if !hasRegularFile(t.Path, "metadata.desktop") {
@@ -107,10 +112,12 @@ func checkDiscoveredTheme(t Theme) []validationFinding {
 
 	if bg := t.Conf["background"]; bg != "" {
 		if !hasRegularFile(t.Path, bg) {
-			findings = append(findings, validationFinding{
-				fatal: true,
-				msg:   fmt.Sprintf("background=%s does not exist", bg),
-			})
+			if _, hosted := manifest.Background(t.ID, bg); !hosted {
+				findings = append(findings, validationFinding{
+					fatal: true,
+					msg:   fmt.Sprintf("background=%s is neither present locally nor declared in assets/manifest.json", bg),
+				})
+			}
 		}
 	}
 

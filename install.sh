@@ -10,14 +10,16 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN_NAME="pixelysia"
 INSTALL_PATH="/usr/local/bin/$BIN_NAME"
 
-# A valid Pixelysia source root contains the dispatcher entrypoint, the
-# theme tree and the bundled fonts. The CLI needs all three to install.
+# A valid Pixelysia source root contains the dispatcher entrypoints, the
+# theme tree, the shared UI and the asset manifest.
 is_valid_source_root() {
 	local dir="$1"
 	[ -n "$dir" ] || return 1
 	[ -f "$dir/Main.qml" ] || return 1
+	[ -f "$dir/Selection.qml" ] || return 1
 	[ -d "$dir/themes" ] || return 1
-	[ -d "$dir/fonts" ] || return 1
+	[ -d "$dir/ui" ] || return 1
+	[ -f "$dir/assets/manifest.json" ] || return 1
 	return 0
 }
 
@@ -164,7 +166,7 @@ validate_payload_archive() {
 	while IFS= read -r entry; do
 		[ -n "$entry" ] || continue
 		case "$entry" in
-			Main.qml|metadata.desktop|themes/*|fonts/*) ;;
+			Main.qml|Selection.qml|metadata.desktop|themes/*|ui/*|assets/*) ;;
 			*)
 				rm -f "$list"
 				return 1
